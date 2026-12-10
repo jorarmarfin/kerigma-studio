@@ -1,0 +1,6 @@
+/target
+*.mkv
+*.mp4
+*.log
+.env
+/out/
