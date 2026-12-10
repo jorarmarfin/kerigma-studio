@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/media-engine", "crates/media-output", "crates/kerygma-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+gst = { package = "gstreamer", version = "0.25" }
+gst-app = { package = "gstreamer-app", version = "0.25" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+ctrlc = { version = "3", features = ["termination"] }

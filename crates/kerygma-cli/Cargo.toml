@@ -1,0 +1,13 @@
+[package]
+name = "kerygma-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+media-engine = { path = "../media-engine" }
+media-output = { path = "../media-output" }
+gst.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+ctrlc.workspace = true
