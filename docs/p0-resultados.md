@@ -19,6 +19,17 @@ GStreamer 1.24.2. Perfil 720p30, 2500 kbps + AAC 128 kbps.
 Estas cifras **no son un benchmark**: la imagen es casi negra (~0,3 Mbps reales) y
 una sola corrida por encoder.
 
+## Estabilidad 60 min (`scripts/test-soak.sh 60`)
+Fuente de ruido y tono sintéticos, x264, 720p30, MKV + 2 receptores locales,
+cambio de escena cada 60 s.
+
+- 108000/108000 frames en las tres salidas; 0 descartes, 0 reconexiones.
+- Final de pistas: vídeo 3599,967 s, audio 3599,957 s (10 ms). Descarta deriva
+  entre pistas, **no** mide sincronía real boca-sonido.
+- RSS: 125,6 MB al inicio, 127,9 MB a los 5 min, 130,0 MB al final (~2 MB/h tras
+  calentar). Conviene confirmarlo en la prueba de 2 h.
+- CPU media 164% (1,6 de 8 hilos). Archivo de 784 MB, 1,74 Mbps de media.
+
 ## Fallos y bloqueos
 1. Webcam Creative Live! Cam Sync 4K: se desconectó del USB 3 veces durante las
    pruebas (registro del kernel) y a menudo falla al abrir con «Failed to
@@ -33,8 +44,9 @@ una sola corrida por encoder.
 4. QSV aborta el proceso.
 
 ## Pendiente del gate
-Sincronía AV (<150 ms), pruebas de 60 min y 2 h, memoria sostenida, frames con
-vídeo real, GPU/temperatura, red lenta (no solo caída), RTMPS real, comparación
-con OBS, YouTube no listado y Facebook de prueba.
+Sincronía AV real (<150 ms) con cámara y micrófono, 2 h, 60 min con dispositivos
+reales, GPU/temperatura, red lenta (no solo caída), RTMPS real, comparación con
+OBS, YouTube no listado y Facebook de prueba.
 
-**Decisión go/no-go P1: todavía no.** El fan-out funciona; faltan las pruebas largas.
+**Decisión go/no-go P1:** pendiente. Fan-out, reconexión y estabilidad sintética de
+1 h cumplen; falta validar con dispositivos y plataformas reales.
