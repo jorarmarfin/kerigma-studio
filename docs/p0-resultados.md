@@ -25,8 +25,11 @@ una sola corrida por encoder.
    allocate required memory». NVENC con cámara real no se pudo verificar.
 2. La webcam entrega imagen negra y su micrófono silencio digital, también fuera
    de esta app. Posible tapa de privacidad y botón de silencio: sin confirmar.
-3. Si la cámara falla en plena emisión, **se detiene todo el motor**. Hay que
-   aislar la captura antes del piloto.
+3. ~~Un fallo de cámara detenía todo el motor.~~ Resuelto (ADR 0006): test
+   automático de fallo de cámara y micrófono; con `--camera` inexistente la
+   grabación continúa. Falta probar un desenchufe físico intencional. En una
+   corrida de 40 s la webcam no entregó ningún frame y la emisión siguió (imagen
+   negra, con audio); en la siguiente, de 25 s, capturó sin reinicios.
 4. QSV aborta el proceso.
 
 ## Pendiente del gate

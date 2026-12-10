@@ -1,17 +1,32 @@
-//! Captura, composición y codificación única (H.264 + AAC).
+//! Composición y codificación única (H.264 + AAC).
+
+mod capture;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use gst::prelude::*;
-use gst_app::{AppSink, AppSinkCallbacks};
+use gst_app::{AppSink, AppSinkCallbacks, AppSrc};
+
+use capture::Capture;
+pub use capture::CaptureStatus;
+
+/// Margen para que lleguen los datos de captura antes de componer o mezclar.
+const LATENCY_NS: u64 = 200_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Encoder {
     X264,
     Nvenc,
     Vaapi,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Pattern {
+    Ball,
+    /// Ruido: peor caso para el encoder.
+    Snow,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +41,8 @@ pub struct Config {
     pub camera: Option<String>,
     /// `None`: tono sintético.
     pub microphone: Option<String>,
+    /// Patrón de `videotestsrc` cuando no hay cámara (`ball`, `snow`...).
+    pub pattern: Pattern,
     pub title: String,
 }
 
@@ -45,6 +62,8 @@ pub enum Media {
 pub struct Engine {
     pipeline: gst::Pipeline,
     video_frames: Arc<AtomicU64>,
+    clock: gst::Clock,
+    captures: [Capture; 2],
 }
 
 impl Engine {
@@ -63,39 +82,47 @@ impl Engine {
         if width == 0 || height == 0 || fps == 0 || video_kbps == 0 || audio_kbps == 0 {
             bail!("dimensiones, fps y bitrates deben ser mayores que cero");
         }
-        if let Some(device) = &config.camera {
-            probe_camera(device)?;
-        }
         let gop = fps * 2;
-        let raw = format!("video/x-raw,width={width},height={height},framerate={fps}/1");
+        let raw =
+            format!("video/x-raw,format=I420,width={width},height={height},framerate={fps}/1");
+        let pcm = "audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2";
 
         let camera = if config.camera.is_some() {
-            format!("v4l2src name=camera ! image/jpeg,width={width},height={height},framerate={fps}/1 ! jpegdec")
+            format!("v4l2src name=source ! image/jpeg,width={width},height={height},framerate={fps}/1 ! jpegdec")
         } else {
-            "videotestsrc name=camera is-live=true pattern=ball".to_string()
+            let pattern = match config.pattern {
+                Pattern::Ball => "ball",
+                Pattern::Snow => "snow",
+            };
+            format!("videotestsrc name=source is-live=true pattern={pattern} ! {raw}")
         };
+        let camera = format!("{camera} ! videoconvert ! videoscale ! videorate ! {raw}");
         let microphone = if config.microphone.is_some() {
-            "pulsesrc name=mic"
+            "pulsesrc name=source"
         } else {
-            "audiotestsrc name=mic is-live=true wave=ticks"
+            "audiotestsrc name=source is-live=true wave=ticks"
         };
+        let microphone = format!("{microphone} ! audioconvert ! audioresample ! {pcm}");
         let encoder = match config.encoder {
             Encoder::X264 => format!("x264enc tune=zerolatency speed-preset=veryfast bitrate={video_kbps} key-int-max={gop}"),
             Encoder::Nvenc => format!("nvh264enc bitrate={video_kbps} gop-size={gop} rc-mode=cbr preset=low-latency-hq zerolatency=true"),
             Encoder::Vaapi => format!("vah264enc bitrate={video_kbps} key-int-max={gop} rate-control=cbr b-frames=0"),
         };
 
+        let input = "is-live=true format=time max-bytes=0 max-buffers=0 max-time=500000000 leaky-type=downstream";
         let description = format!(
-            "compositor name=comp background=black ! {raw} \
+            "compositor name=comp background=black latency={LATENCY_NS} ! {raw} \
                ! textoverlay name=title valignment=bottom halignment=left shaded-background=true font-desc=\"Sans 28\" \
                ! videoconvert ! video/x-raw,format=NV12 ! queue ! {encoder} \
                ! h264parse config-interval=-1 ! video/x-h264,stream-format=avc,alignment=au \
                ! appsink name=vsink sync=false \
-             {camera} ! videoconvert ! videoscale ! videorate ! {raw} ! queue ! comp.sink_0 \
+             appsrc name=camera_in {input} caps={raw} ! queue ! comp.sink_0 \
              videotestsrc is-live=true pattern=solid-color foreground-color=0xff1b2a4a ! {raw} ! queue ! comp.sink_1 \
-             {microphone} ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 \
-               ! volume name=volume ! queue ! avenc_aac bitrate={audio_bps} ! aacparse \
-               ! audio/mpeg,mpegversion=4,stream-format=raw ! appsink name=asink sync=false",
+             audiomixer name=amix latency={LATENCY_NS} ! {pcm} ! audioconvert ! volume name=volume ! queue \
+               ! avenc_aac bitrate={audio_bps} ! aacparse \
+               ! audio/mpeg,mpegversion=4,stream-format=raw ! appsink name=asink sync=false \
+             audiotestsrc is-live=true wave=silence ! {pcm} ! queue ! amix. \
+             appsrc name=mic_in {input} caps=\"{pcm}\" ! queue ! amix.",
             audio_bps = audio_kbps * 1000,
         );
 
@@ -109,15 +136,23 @@ impl Engine {
                 .with_context(|| format!("falta {name}"))
         };
 
+        let app = |name: &str| -> Result<AppSrc> {
+            element(name)?
+                .downcast::<AppSrc>()
+                .ok()
+                .context("no es appsrc")
+        };
         // Valores del usuario: siempre por propiedad, nunca concatenados.
-        if let Some(device) = &config.camera {
-            element("camera")?.set_property("device", device);
-        }
-        if let Some(device) = &config.microphone {
-            if device != "default" {
-                element("mic")?.set_property("device", device);
-            }
-        }
+        let mic_device = config.microphone.clone().filter(|d| d != "default");
+        let captures = [
+            Capture::new("camara", camera, config.camera.clone(), app("camera_in")?),
+            Capture::new("microfono", microphone, mic_device, app("mic_in")?),
+        ];
+        // Sin cámara, a negro tras 1 s en vez de congelar la imagen.
+        element("comp")?
+            .static_pad("sink_0")
+            .context("falta pad del compositor")?
+            .set_property("max-last-buffer-repeat", 1_000_000_000u64);
 
         let video_frames = Arc::new(AtomicU64::new(0));
         let on_sample = Arc::new(on_sample);
@@ -142,9 +177,13 @@ impl Engine {
             );
         }
 
+        let clock = gst::SystemClock::obtain();
+        pipeline.use_clock(Some(&clock));
         let engine = Self {
             pipeline,
             video_frames,
+            clock,
+            captures,
         };
         engine.element("title")?.set_property("text", &config.title);
         engine.set_scene(Scene::CameraTitle)?;
@@ -178,8 +217,31 @@ impl Engine {
     }
 
     pub fn start(&self) -> Result<()> {
+        self.pipeline.set_start_time(gst::ClockTime::NONE);
+        self.pipeline.set_base_time(self.clock.time());
         self.pipeline.set_state(gst::State::Playing)?;
+        self.tick();
         Ok(())
+    }
+
+    /// Supervisa las capturas; llamar periódicamente.
+    pub fn tick(&self) {
+        if let Some(base_time) = self.pipeline.base_time() {
+            self.captures
+                .iter()
+                .for_each(|c| c.tick(&self.clock, base_time));
+        }
+    }
+
+    pub fn capture_status(&self) -> Vec<CaptureStatus> {
+        self.captures.iter().map(Capture::status).collect()
+    }
+
+    /// Prueba de fallos: `0` cámara, `1` micrófono.
+    pub fn simulate_capture_failure(&self, index: usize) {
+        if let Some(capture) = self.captures.get(index) {
+            capture.simulate_failure();
+        }
     }
 
     /// Error fatal del motor, si lo hubo.
@@ -199,33 +261,7 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        self.captures.iter().for_each(Capture::stop);
         let _ = self.pipeline.set_state(gst::State::Null);
     }
-}
-
-/// Algunas webcams fallan en la primera apertura en frío; se reintenta antes
-/// de montar el pipeline principal.
-fn probe_camera(device: &str) -> Result<()> {
-    for attempt in 1..=3 {
-        let pipeline = gst::parse::launch("v4l2src name=camera num-buffers=1 ! fakesink")?;
-        let bin = pipeline
-            .downcast_ref::<gst::Pipeline>()
-            .context("no es un pipeline")?;
-        bin.by_name("camera")
-            .context("falta camera")?
-            .set_property("device", device);
-        let bus = pipeline.bus().context("pipeline sin bus")?;
-        let _ = pipeline.set_state(gst::State::Playing);
-        let message = bus.timed_pop_filtered(
-            gst::ClockTime::from_seconds(5),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        );
-        let _ = pipeline.set_state(gst::State::Null);
-        if message.is_some_and(|m| m.type_() == gst::MessageType::Eos) {
-            return Ok(());
-        }
-        eprintln!("cámara {device}: intento {attempt}/3 fallido");
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-    bail!("no se pudo abrir la cámara {device}")
 }

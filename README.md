@@ -10,7 +10,15 @@ Los paquetes de la sección 4.1 del SPEC, Rust estable y Docker (solo para prueb
 ./scripts/diagnose.sh
 ```
 
-## Uso
+## Probar
+```bash
+./run.sh          # fuente sintética, con ventana de vista previa
+./run.sh camara   # webcam y micrófono reales
+```
+En la terminal: `1`, `2`, `3` (escenas), `m` (silenciar), `q` (salir), cada una con Enter.
+Solo usa receptores locales; la grabación queda en `out/`.
+
+## Uso directo
 ```bash
 cargo build --release
 

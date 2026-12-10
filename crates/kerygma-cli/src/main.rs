@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use clap::{Parser, ValueEnum};
-use media_engine::{Config, Encoder, Engine, Media, Scene};
+use media_engine::{Config, Encoder, Engine, Media, Pattern, Scene};
 use media_output::{Output, Target, Track};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -39,6 +39,9 @@ struct Args {
     /// Fuente PulseAudio/PipeWire o "default". Sin esto: tono sintético.
     #[arg(long)]
     mic: Option<String>,
+    /// Fuente sintética de ruido (peor caso para el encoder).
+    #[arg(long)]
+    noise: bool,
     #[arg(long, default_value = "Kerygma Studio")]
     title: String,
     /// Grabación local (.mkv).
@@ -101,6 +104,11 @@ fn main() -> Result<()> {
         },
         camera: args.camera,
         microphone: args.mic,
+        pattern: if args.noise {
+            Pattern::Snow
+        } else {
+            Pattern::Ball
+        },
         title: args.title,
     };
     let sinks = outputs.clone();
@@ -139,6 +147,7 @@ fn main() -> Result<()> {
     while !quit.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(200));
         outputs.iter().for_each(Output::tick);
+        engine.tick();
         if let Some(error) = engine.poll_error() {
             failure = Some(error);
             break;
@@ -190,6 +199,10 @@ fn report(engine: &Engine, outputs: &[Output], started: Instant) {
         "t={secs:.0}s frames={frames} fps={:.1}",
         frames as f64 / secs
     );
+    for c in engine.capture_status() {
+        let state = if c.live { "activa" } else { "caída" };
+        eprintln!("  {}: {state} reinicios={}", c.name, c.restarts);
+    }
     for output in outputs {
         let s = output.status();
         eprintln!(
