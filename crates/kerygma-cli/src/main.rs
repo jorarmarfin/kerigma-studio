@@ -110,6 +110,7 @@ fn main() -> Result<()> {
             Pattern::Ball
         },
         title: args.title,
+        preview: false,
     };
     let sinks = outputs.clone();
     let engine = Engine::new(&config, move |media, sample| {

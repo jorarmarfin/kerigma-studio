@@ -3,7 +3,7 @@
 mod capture;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use gst::prelude::*;
@@ -41,6 +41,8 @@ pub struct Config {
     pub camera: Option<String>,
     /// `None`: tono sintético.
     pub microphone: Option<String>,
+    /// Genera además JPEG reducidos para la vista previa.
+    pub preview: bool,
     /// Patrón de `videotestsrc` cuando no hay cámara (`ball`, `snow`...).
     pub pattern: Pattern,
     pub title: String,
@@ -59,11 +61,27 @@ pub enum Media {
     Audio,
 }
 
+pub const SILENCE_DB: f64 = -90.0;
+
+/// Canal más fuerte del mensaje de `level`.
+fn peak_db(structure: &gst::StructureRef) -> Option<f64> {
+    if structure.name() != "level" {
+        return None;
+    }
+    let peaks = structure.get::<gst::glib::ValueArray>("peak").ok()?;
+    let peak = peaks
+        .iter()
+        .filter_map(|v| v.get::<f64>().ok())
+        .fold(SILENCE_DB, f64::max);
+    Some(peak)
+}
+
 pub struct Engine {
     pipeline: gst::Pipeline,
     video_frames: Arc<AtomicU64>,
     clock: gst::Clock,
     captures: [Capture; 2],
+    level_db: Mutex<f64>,
 }
 
 impl Engine {
@@ -113,18 +131,29 @@ impl Engine {
         let description = format!(
             "compositor name=comp background=black latency={LATENCY_NS} ! {raw} \
                ! textoverlay name=title valignment=bottom halignment=left shaded-background=true font-desc=\"Sans 28\" \
+               ! tee name=composed ! queue \
                ! videoconvert ! video/x-raw,format=NV12 ! queue ! {encoder} \
                ! h264parse config-interval=-1 ! video/x-h264,stream-format=avc,alignment=au \
                ! appsink name=vsink sync=false \
              appsrc name=camera_in {input} caps={raw} ! queue ! comp.sink_0 \
              videotestsrc is-live=true pattern=solid-color foreground-color=0xff1b2a4a ! {raw} ! queue ! comp.sink_1 \
-             audiomixer name=amix latency={LATENCY_NS} ! {pcm} ! audioconvert ! volume name=volume ! queue \
+             audiomixer name=amix latency={LATENCY_NS} ! {pcm} ! audioconvert ! volume name=volume ! level name=meter interval=100000000 post-messages=true ! queue \
                ! avenc_aac bitrate={audio_bps} ! aacparse \
                ! audio/mpeg,mpegversion=4,stream-format=raw ! appsink name=asink sync=false \
              audiotestsrc is-live=true wave=silence ! {pcm} ! queue ! amix. \
              appsrc name=mic_in {input} caps=\"{pcm}\" ! queue ! amix.",
             audio_bps = audio_kbps * 1000,
         );
+        // La rama de preview descarta antes que frenar la codificación.
+        let description = if config.preview {
+            format!(
+                "{description} composed. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 \
+                 ! videorate drop-only=true ! videoscale ! video/x-raw,width=640,height=360,framerate=15/1 \
+                 ! videoconvert ! jpegenc quality=75 ! appsink name=preview sync=false max-buffers=1 drop=true"
+            )
+        } else {
+            description
+        };
 
         let pipeline = gst::parse::launch(&description)?
             .downcast::<gst::Pipeline>()
@@ -184,6 +213,7 @@ impl Engine {
             video_frames,
             clock,
             captures,
+            level_db: Mutex::new(SILENCE_DB),
         };
         engine.element("title")?.set_property("text", &config.title);
         engine.set_scene(Scene::CameraTitle)?;
@@ -209,6 +239,37 @@ impl Engine {
         self.element("title")?
             .set_property("silent", scene == Scene::Camera);
         Ok(())
+    }
+
+    pub fn set_title(&self, text: &str) -> Result<()> {
+        self.element("title")?.set_property("text", text);
+        Ok(())
+    }
+
+    /// Recibe cada JPEG de la vista previa. Requiere `Config::preview`.
+    pub fn on_preview<F: Fn(&[u8]) + Send + 'static>(&self, f: F) -> Result<()> {
+        let sink = self
+            .element("preview")?
+            .downcast::<AppSink>()
+            .ok()
+            .context("no es appsink")?;
+        sink.set_callbacks(
+            AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    if let Some(map) = sample.buffer().and_then(|b| b.map_readable().ok()) {
+                        f(map.as_slice());
+                    }
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        Ok(())
+    }
+
+    /// Pico del audio emitido, en dBFS (después del silencio).
+    pub fn audio_level_db(&self) -> f64 {
+        *self.level_db.lock().unwrap()
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
@@ -244,13 +305,21 @@ impl Engine {
         }
     }
 
-    /// Error fatal del motor, si lo hubo.
+    /// Vacía el bus: actualiza el medidor y devuelve el error fatal, si lo hubo.
     pub fn poll_error(&self) -> Option<String> {
         let bus = self.pipeline.bus()?;
         while let Some(message) = bus.pop() {
-            if let gst::MessageView::Error(e) = message.view() {
-                let from = e.src().map(|s| s.name().to_string()).unwrap_or_default();
-                return Some(format!("{from}: {}", e.error()));
+            match message.view() {
+                gst::MessageView::Error(e) => {
+                    let from = e.src().map(|s| s.name().to_string()).unwrap_or_default();
+                    return Some(format!("{from}: {}", e.error()));
+                }
+                gst::MessageView::Element(e) => {
+                    if let Some(peak) = e.structure().and_then(peak_db) {
+                        *self.level_db.lock().unwrap() = peak;
+                    }
+                }
+                _ => {}
             }
         }
         None

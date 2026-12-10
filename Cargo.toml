@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/media-engine", "crates/media-output", "crates/kerygma-cli"]
+members = ["crates/media-engine", "crates/media-output", "crates/kerygma-cli", "crates/studio", "apps/desktop/src-tauri"]
+# La app de escritorio necesita antes el frontend compilado (apps/desktop/dist).
+default-members = ["crates/media-engine", "crates/media-output", "crates/kerygma-cli", "crates/studio"]
 
 [workspace.package]
 version = "0.1.0"

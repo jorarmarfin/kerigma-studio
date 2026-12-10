@@ -31,6 +31,7 @@ fn encoding_survives_capture_failures_and_recovers() {
         microphone: None,
         pattern: Pattern::Ball,
         title: "prueba".into(),
+        preview: false,
     };
     let engine = Engine::new(&config, move |media, _| {
         if matches!(media, Media::Audio) {

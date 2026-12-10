@@ -1,6 +1,6 @@
 # Kerygma Studio
 
-Estudio de transmisión local-first. Fase actual: **P0** (motor headless, sin UI).
+Estudio de transmisión local-first. Fase actual: **P1** (app de escritorio) con pruebas reales de P0 pendientes.
 Especificación: [Kerygma-Studio-SPEC-v0.2.md](Kerygma-Studio-SPEC-v0.2.md).
 
 ## Requisitos (Ubuntu 24.04)
@@ -12,7 +12,8 @@ Los paquetes de la sección 4.1 del SPEC, Rust estable y Docker (solo para prueb
 
 ## Probar
 ```bash
-./run.sh          # fuente sintética, con ventana de vista previa
+./run.sh app      # aplicación de escritorio (Node 24 y Rust)
+./run.sh          # motor en terminal, con ventana de vista previa
 ./run.sh camara   # webcam y micrófono reales
 ```
 En la terminal: `1`, `2`, `3` (escenas), `m` (silenciar), `q` (salir), cada una con Enter.
@@ -43,12 +44,15 @@ espacio), no como argumento, para que no queden en el historial ni en `ps`.
 
 ## Pruebas
 ```bash
-cargo test
+cargo test                    # crates (sin la app)
+cd apps/desktop && npm run build && cargo clippy -p kerygma-desktop
 ./scripts/test-failover.sh   # tumba un destino en plena emisión
 ```
 
 ## Estructura
 - `crates/media-engine`: captura, composición, codificación.
 - `crates/media-output`: salidas aisladas, grabación, reconexión.
+- `crates/studio`: sesión (preview, grabar, emitir) sin dependencias de interfaz.
 - `crates/kerygma-cli`: línea de comandos de P0.
+- `apps/desktop`: interfaz Tauri 2 + React.
 - `docs/adr/`: decisiones. `docs/p0-resultados.md`: mediciones.

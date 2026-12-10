@@ -68,6 +68,15 @@ fn redact_url(text: &str, url: &str) -> String {
     clean
 }
 
+impl Inner {
+    /// La espera del primer keyframe no es una pérdida: la salida aún no empezó.
+    fn count_dropped(&mut self) {
+        if self.video_sent > 0 {
+            self.video_dropped += 1;
+        }
+    }
+}
+
 pub struct Output {
     name: String,
     target: Target,
@@ -113,7 +122,7 @@ impl Output {
         let mut inner = self.inner.lock().unwrap();
         let Some(active) = inner.active.as_mut() else {
             if track == Track::Video {
-                inner.video_dropped += 1;
+                inner.count_dropped();
             }
             return;
         };
@@ -131,7 +140,7 @@ impl Output {
         }
         let Some(base) = base else {
             if track == Track::Video {
-                inner.video_dropped += 1;
+                inner.count_dropped();
             }
             return;
         };

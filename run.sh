@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prueba local de Kerygma Studio. No publica nada en internet.
 #
-#   ./run.sh            fuente sintética
+#   ./run.sh app        aplicación de escritorio
+#   ./run.sh            motor en terminal, fuente sintética
 #   ./run.sh camara     webcam y micrófono reales
 #
 # Abre una ventana con lo que recibe el destino 1 y graba en out/.
@@ -13,6 +14,11 @@ cd "$(dirname "$0")"
 
 mode=${1:-sintetico}
 [ $# -gt 0 ] && shift
+if [ "$mode" = app ]; then
+  cd apps/desktop
+  [ -d node_modules ] || npm ci
+  exec npm run tauri dev
+fi
 source_args=()
 case "$mode" in
   sintetico) ;;
@@ -21,7 +27,7 @@ case "$mode" in
     [ -n "$camera" ] || { echo "No se encontró ninguna cámara." >&2; exit 1; }
     source_args=(--camera "$camera" --mic "${MIC:-default}")
     ;;
-  *) echo "uso: $0 [sintetico|camara] [opciones de kerygma-cli]" >&2; exit 1 ;;
+  *) echo "uso: $0 [app|sintetico|camara] [opciones de kerygma-cli]" >&2; exit 1 ;;
 esac
 
 cargo build -q --release

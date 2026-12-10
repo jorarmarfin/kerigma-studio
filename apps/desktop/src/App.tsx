@@ -1,0 +1,359 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, type Devices, type Setup, type Snapshot } from "./api";
+import { t } from "./strings";
+
+type Target = { name: string; server: string; key: string; enabled: boolean };
+type Question = { title: string; body: string; accept: () => void };
+
+const SETTINGS = "kerygma.settings";
+const DEFAULT_TARGETS: Target[] = [
+  { name: "YouTube", server: "rtmps://a.rtmps.youtube.com/live2", key: "", enabled: false },
+  { name: "Facebook", server: "rtmps://live-api-s.facebook.com:443/rtmp", key: "", enabled: false },
+];
+
+/** Preferencias sin secretos. Provisional hasta tener SQLite. */
+function loadSettings(): { setup: Setup; targets: Target[] } {
+  const base = {
+    setup: { camera: null, microphone: null, encoder: "x264", title: "Kerygma Studio" },
+    targets: DEFAULT_TARGETS,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS) ?? "null");
+    if (!saved) return base;
+    return {
+      setup: { ...base.setup, ...saved.setup },
+      targets: base.targets.map((target, i) => ({ ...target, ...saved.targets?.[i], key: "" })),
+    };
+  } catch {
+    return base;
+  }
+}
+
+const clock = (secs: number) =>
+  [secs / 3600, (secs / 60) % 60, secs % 60]
+    .map((n) => String(Math.floor(n)).padStart(2, "0"))
+    .join(":");
+
+export default function App() {
+  const [initial] = useState(loadSettings);
+  const [setup, setSetup] = useState<Setup>(initial.setup);
+  const [targets, setTargets] = useState<Target[]>(initial.targets);
+  const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] });
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [status, setStatus] = useState<Snapshot | null>(null);
+  const [level, setLevel] = useState(-90);
+  const [message, setMessage] = useState("");
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [working, setWorking] = useState(false);
+  const opened = useRef(false);
+
+  const streaming = status?.streaming_secs != null;
+  const recording = status?.recording_secs != null;
+  const busy = streaming || recording;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  /** Ejecuta una orden y muestra el error si falla. */
+  const run = useCallback(async (action: () => Promise<unknown>) => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await action();
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setWorking(false);
+    }
+  }, []);
+
+  const open = (next: Setup) =>
+    run(async () => {
+      setPreviewUrl("");
+      setStatus(null);
+      setPreviewUrl(await api.openStudio(next));
+    });
+
+  useEffect(() => {
+    const stats = listen<Snapshot>("engine:stats", (e) => setStatus(e.payload));
+    const levels = listen<{ peak_db: number }>("audio:levels", (e) => setLevel(e.payload.peak_db));
+    const closing = getCurrentWindow().onCloseRequested((event) => {
+      if (!busyRef.current) return;
+      event.preventDefault();
+      setQuestion({
+        title: t.confirmCloseTitle,
+        body: t.confirmClose,
+        accept: () => void getCurrentWindow().destroy(),
+      });
+    });
+    if (!opened.current) {
+      opened.current = true;
+      void api.listDevices().then(setDevices);
+      void open(initial.setup);
+    }
+    return () => {
+      for (const unlisten of [stats, levels, closing]) void unlisten.then((f) => f());
+    };
+  }, []);
+
+  useEffect(() => {
+    const safe = targets.map(({ key: _, ...rest }) => rest);
+    localStorage.setItem(SETTINGS, JSON.stringify({ setup, targets: safe }));
+  }, [setup, targets]);
+
+  const toggleMute = () => run(() => api.setAudio(!status?.muted));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest("input, select, textarea");
+      if (typing || question || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (["1", "2", "3"].includes(e.key)) void run(() => api.setScene(Number(e.key)));
+      if (e.key.toLowerCase() === "m") void toggleMute();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const updateTarget = (index: number, change: Partial<Target>) =>
+    setTargets((all) => all.map((x, i) => (i === index ? { ...x, ...change } : x)));
+
+  const askStart = () => {
+    const chosen = targets.filter((x) => x.enabled);
+    setQuestion({
+      title: t.confirmStartTitle,
+      body: t.confirmStart(chosen.map((x) => x.name).join(" y ")),
+      accept: () =>
+        void run(() =>
+          api.startStream(chosen.map(({ name, server, key }) => ({ name, server, key }))),
+        ),
+    });
+  };
+
+  const askStop = () =>
+    setQuestion({
+      title: t.confirmStopTitle,
+      body: t.confirmStop,
+      accept: () => void run(api.stopStream),
+    });
+
+  const warnings = [
+    status?.error,
+    status?.muted ? t.muted : null,
+    ...(status?.captures ?? [])
+      .filter((c) => !c.live)
+      .map((c) => t.captureDown(t.captureNames[c.name] ?? c.name)),
+  ].filter(Boolean);
+
+  const select = (
+    label: string,
+    value: string | null,
+    options: Devices["cameras"],
+    onChange: (value: string | null) => void,
+  ) => (
+    <label>
+      {label}
+      <select value={value ?? ""} disabled={busy} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">{t.testSource}</option>
+        {options.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  return (
+    <div className="app">
+      <header>
+        <strong>Kerygma Studio</strong>
+        <div className="badges">
+          {streaming && (
+            <span className="badge live">
+              ● {t.onAir} {clock(status!.streaming_secs!)}
+            </span>
+          )}
+          {recording && (
+            <span className="badge rec">
+              ■ {t.recordingNow} {clock(status!.recording_secs!)}
+            </span>
+          )}
+          {!busy && <span className="badge">{t.idle}</span>}
+          <span className="fps">{status ? `${status.fps.toFixed(0)} fps` : ""}</span>
+        </div>
+      </header>
+
+      <nav>
+        <h2>{t.scenes}</h2>
+        {t.sceneNames.map((name, i) => (
+          <button
+            key={name}
+            className="scene"
+            aria-pressed={status?.scene === i + 1}
+            onClick={() => run(() => api.setScene(i + 1))}
+          >
+            <kbd>{i + 1}</kbd> {name}
+          </button>
+        ))}
+      </nav>
+
+      <main>
+        <div className={`screen ${streaming ? "is-live" : ""}`}>
+          {previewUrl ? <img src={previewUrl} alt={t.preview} /> : <span>…</span>}
+        </div>
+        <div className="warnings" role="status">
+          {warnings.map((w) => (
+            <p key={w}>⚠ {w}</p>
+          ))}
+          {message && <p>{message}</p>}
+        </div>
+      </main>
+
+      <aside>
+        <h2>{t.destinations}</h2>
+        {targets.map((target, i) => {
+          const state = status?.destinations.find((d) => d.name === target.name);
+          return (
+            <fieldset key={target.name} disabled={streaming} aria-label={target.name}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={target.enabled}
+                    onChange={(e) => updateTarget(i, { enabled: e.target.checked })}
+                  />
+                  {target.name}
+                </label>
+              {target.enabled && (
+                <>
+                  <label>
+                    {t.server}
+                    <input
+                      value={target.server}
+                      onChange={(e) => updateTarget(i, { server: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    {t.key}
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={target.key}
+                      onChange={(e) => updateTarget(i, { key: e.target.value })}
+                    />
+                  </label>
+                </>
+              )}
+              {state && (
+                <p className="state">
+                  {t.states[state.state] ?? state.state} · {state.dropped} {t.dropped}
+                </p>
+              )}
+            </fieldset>
+          );
+        })}
+        <p className="note">{t.keyNote}</p>
+
+        <div className="actions">
+          {streaming ? (
+            <button className="big danger" disabled={working} onClick={askStop}>
+              {t.stopStream}
+            </button>
+          ) : (
+            <button
+              className="big primary"
+              disabled={working || !previewUrl || !targets.some((x) => x.enabled)}
+              onClick={askStart}
+            >
+              {t.startStream}
+            </button>
+          )}
+          <button
+            className="big"
+            disabled={working || !previewUrl}
+            onClick={() =>
+              run(async () => {
+                if (recording) await api.stopRecording();
+                else setMessage(t.saved(await api.startRecording()));
+              })
+            }
+          >
+            {recording ? t.stopRecording : t.startRecording}
+          </button>
+        </div>
+      </aside>
+
+      <footer>
+        <section>
+          <h2>{t.sources}</h2>
+          <div className="row">
+            {select(t.camera, setup.camera, devices.cameras, (camera) =>
+              setSetup({ ...setup, camera }),
+            )}
+            {select(t.microphone, setup.microphone, devices.microphones, (microphone) =>
+              setSetup({ ...setup, microphone }),
+            )}
+            <label>
+              {t.encoder}
+              <select
+                value={setup.encoder}
+                disabled={busy}
+                onChange={(e) => setSetup({ ...setup, encoder: e.target.value })}
+              >
+                <option value="x264">x264 (CPU)</option>
+                <option value="nvenc">NVIDIA</option>
+                <option value="vaapi">VAAPI</option>
+              </select>
+            </label>
+            <button disabled={busy || working} onClick={() => open(setup)}>
+              {t.applyDevices}
+            </button>
+          </div>
+          {busy && <p className="note">{t.devicesLocked}</p>}
+          <label>
+            {t.title}
+            <input
+              value={setup.title}
+              maxLength={80}
+              onChange={(e) => {
+                setSetup({ ...setup, title: e.target.value });
+                void api.setTitle(e.target.value).catch(() => {});
+              }}
+            />
+          </label>
+        </section>
+        <section className="audio">
+          <h2>{t.audio}</h2>
+          <meter min={-60} max={0} low={-30} high={-6} optimum={-18} value={Math.max(level, -60)} />
+          <span className="db">{level <= -60 ? "—" : `${level.toFixed(0)} dB`}</span>
+          <button aria-pressed={status?.muted ?? false} onClick={toggleMute}>
+            <kbd>M</kbd> {status?.muted ? t.unmute : t.mute}
+          </button>
+        </section>
+      </footer>
+
+      {question && (
+        <div className="modal">
+          <div role="alertdialog" aria-modal="true" aria-label={question.title}>
+            <h2>{question.title}</h2>
+            <p>{question.body}</p>
+            <div className="row">
+              <button autoFocus onClick={() => setQuestion(null)}>
+                {t.cancel}
+              </button>
+              <button
+                className="primary"
+                onClick={() => {
+                  setQuestion(null);
+                  question.accept();
+                }}
+              >
+                {t.confirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
