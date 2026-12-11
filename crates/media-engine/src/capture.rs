@@ -12,6 +12,9 @@ use gst::prelude::*;
 use gst_app::{AppSink, AppSinkCallbacks, AppSrc};
 
 const STALL_LIMIT: Duration = Duration::from_secs(5);
+/// Arranca quien alimenta un origen `appsrc`, tras poner la captura en marcha.
+pub(crate) type Feed = Box<dyn Fn(gst::Element) -> Result<()> + Send + Sync>;
+
 /// Espera creciente: reabrir sin pausa una webcam inestable la empeora.
 fn backoff(failures: u32) -> Duration {
     Duration::from_secs((2u64 << failures.min(3)).min(10))
@@ -41,6 +44,7 @@ pub(crate) struct Capture {
     /// Descripción hasta antes del appsink; el origen se llama `source`.
     description: String,
     device: Option<String>,
+    feed: Option<Feed>,
     target: AppSrc,
     samples: Arc<AtomicU64>,
     inner: Mutex<Inner>,
@@ -58,6 +62,7 @@ impl Capture {
             name,
             description,
             device,
+            feed: None,
             target,
             samples: Arc::new(AtomicU64::new(0)),
             inner: Mutex::new(Inner {
@@ -71,6 +76,11 @@ impl Capture {
                 failures: 0,
             }),
         }
+    }
+
+    pub(crate) fn fed_by(mut self, feed: Feed) -> Self {
+        self.feed = Some(feed);
+        self
     }
 
     /// Arranca, detecta fallos o silencios del origen y reinicia.
@@ -179,6 +189,16 @@ impl Capture {
         pipeline.set_start_time(gst::ClockTime::NONE);
         pipeline.set_base_time(base_time);
         pipeline.set_state(gst::State::Playing)?;
+        if let Some(feed) = &self.feed {
+            let started = pipeline
+                .by_name("source")
+                .context("falta source")
+                .and_then(feed);
+            if let Err(error) = started {
+                let _ = pipeline.set_state(gst::State::Null);
+                return Err(error);
+            }
+        }
         Ok(pipeline)
     }
 

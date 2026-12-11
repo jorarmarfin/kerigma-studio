@@ -3,6 +3,7 @@
 mod capture;
 mod overlay;
 mod screen;
+mod window;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,7 +15,8 @@ use gst_app::{AppSink, AppSinkCallbacks, AppSrc};
 use capture::Capture;
 pub use capture::CaptureStatus;
 pub use overlay::Overlays;
-pub use screen::Region;
+pub use screen::{Region, ScreenSource};
+pub use window::{list_windows, Window};
 
 /// Margen para que lleguen los datos de captura antes de componer o mezclar.
 const LATENCY_NS: u64 = 200_000_000;
@@ -45,8 +47,8 @@ pub struct Config {
     pub camera: Option<String>,
     /// `None`: tono sintético.
     pub microphone: Option<String>,
-    /// Región de pantalla; habilita la escena `Screen`.
-    pub screen: Option<Region>,
+    /// Monitor o ventana; habilita la escena `Screen`.
+    pub screen: Option<ScreenSource>,
     /// Genera además JPEG reducidos para la vista previa.
     pub preview: bool,
     /// Patrón de `videotestsrc` cuando no hay cámara (`ball`, `snow`...).
@@ -196,14 +198,15 @@ impl Engine {
             Capture::new("camara", camera, config.camera.clone(), app("camera_in")?),
             Capture::new("microfono", microphone, mic_device, app("mic_in")?),
         ];
-        if let Some(region) = config.screen {
-            let description = region.description(fps, &raw);
-            captures.push(Capture::new(
-                "pantalla",
-                description,
-                None,
-                app("screen_in")?,
-            ));
+        if let Some(source) = config.screen {
+            let target = app("screen_in")?;
+            let capture = |description| Capture::new("pantalla", description, None, target);
+            captures.push(match source {
+                ScreenSource::Monitor(region) => capture(region.description(fps, &raw)),
+                ScreenSource::Window(id) => {
+                    capture(window::description(&raw)).fed_by(window::feed(id, fps))
+                }
+            });
         }
         // La pantalla va al fondo; cámara y aviso, encima.
         let comp = element("comp")?;
@@ -270,7 +273,7 @@ impl Engine {
     /// Cambia de escena en caliente, sin reiniciar el pipeline.
     pub fn set_scene(&self, scene: Scene) -> Result<()> {
         if scene == Scene::Screen && !self.has_screen {
-            bail!("elige una pantalla en Fuentes y pulsa Aplicar");
+            bail!("elige una pantalla o ventana en Fuentes y pulsa Aplicar");
         }
         let comp = self.element("comp")?;
         let pad = |name: &str| comp.static_pad(name).context("falta pad del compositor");

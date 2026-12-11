@@ -1,8 +1,34 @@
-//! Región de la pantalla a capturar y su sitio en la composición (X11).
+//! Qué se captura del escritorio (monitor o ventana, X11) y dónde va la cámara.
 
 use std::str::FromStr;
 
 use anyhow::{bail, Context, Result};
+
+/// `ANCHOxALTO+X+Y` para un monitor o `window:NÚMERO` para una ventana.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenSource {
+    Monitor(Region),
+    Window(u32),
+}
+
+impl FromStr for ScreenSource {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text.strip_prefix("window:") {
+            Some(id) => {
+                let id = match id.strip_prefix("0x") {
+                    Some(hex) => u32::from_str_radix(hex, 16),
+                    None => id.parse(),
+                };
+                Ok(Self::Window(
+                    id.with_context(|| format!("ventana no válida: {text}"))?,
+                ))
+            }
+            None => text.parse().map(Self::Monitor),
+        }
+    }
+}
 
 /// Rectángulo del escritorio, escrito `ANCHOxALTO+X+Y` (como en X11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +101,15 @@ mod tests {
         for bad in ["", "1920x1080", "0x1080+0+0", "ax1+0+0", "99999x1+0+0"] {
             assert!(bad.parse::<Region>().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn parses_windows_and_monitors() {
+        let parse = |t: &str| t.parse::<ScreenSource>();
+        assert_eq!(parse("window:0x60").unwrap(), ScreenSource::Window(96));
+        assert_eq!(parse("window:96").unwrap(), ScreenSource::Window(96));
+        assert!(matches!(parse("10x10+0+0"), Ok(ScreenSource::Monitor(_))));
+        assert!(parse("window:x").is_err());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Device = { id: string; name: string };
-export type Devices = { cameras: Device[]; microphones: Device[]; screens: Device[] };
+export type Devices = { cameras: Device[]; microphones: Device[]; screens: Device[]; windows: Device[] };
 export type Setup = {
   camera: string | null;
   microphone: string | null;

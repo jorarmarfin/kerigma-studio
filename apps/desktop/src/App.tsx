@@ -45,7 +45,7 @@ export default function App() {
   const [texts, setTexts] = useState<Texts>(initial.texts);
   const [textError, setTextError] = useState("");
   const [targets, setTargets] = useState<Target[]>(initial.targets);
-  const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [], screens: [] });
+  const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [], screens: [], windows: [] });
   const [previewUrl, setPreviewUrl] = useState("");
   const [status, setStatus] = useState<Snapshot | null>(null);
   const [level, setLevel] = useState(-90);
@@ -121,6 +121,18 @@ export default function App() {
       (error) => setTextError(String(error)),
     );
   }, [previewUrl, texts]);
+
+  /** Las ventanas abren y cierran: la lista se pide de nuevo. */
+  const refreshDevices = () =>
+    run(async () => {
+      const found = await api.listDevices();
+      setDevices(found);
+      const all = [...found.screens, ...found.windows];
+      setSetup((current) => ({
+        ...current,
+        screen: all.some((s) => s.id === current.screen) ? current.screen : null,
+      }));
+    });
 
   const chooseLogo = () =>
     run(async () => {
@@ -327,13 +339,28 @@ export default function App() {
             {select(t.microphone, setup.microphone, devices.microphones, (microphone) =>
               setSetup({ ...setup, microphone }),
             )}
-            {select(
-              t.screen,
-              setup.screen,
-              devices.screens,
-              (screen) => setSetup({ ...setup, screen }),
-              t.noScreen,
-            )}
+            <label>
+              {t.screen}
+              <select
+                value={setup.screen ?? ""}
+                disabled={busy}
+                onChange={(e) => setSetup({ ...setup, screen: e.target.value || null })}
+              >
+                <option value="">{t.noScreen}</option>
+                {[
+                  { label: t.monitors, options: devices.screens },
+                  { label: t.windows, options: devices.windows },
+                ].map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.options.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
             <label>
               {t.encoder}
               <select
@@ -348,6 +375,9 @@ export default function App() {
             </label>
             <button disabled={busy || working} onClick={() => open(setup)}>
               {t.applyDevices}
+            </button>
+            <button disabled={busy || working} onClick={refreshDevices}>
+              {t.refresh}
             </button>
           </div>
           {setup.screen && <p className="note">{t.screenNote}</p>}

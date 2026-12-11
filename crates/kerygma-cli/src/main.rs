@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use clap::{Parser, ValueEnum};
-use media_engine::{Config, Encoder, Engine, Media, Overlays, Pattern, Region, Scene};
+use media_engine::{Config, Encoder, Engine, Media, Overlays, Pattern, Scene, ScreenSource};
 use media_output::{Output, Target, Track};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -39,9 +39,9 @@ struct Args {
     /// Fuente PulseAudio/PipeWire o "default". Sin esto: tono sintético.
     #[arg(long)]
     mic: Option<String>,
-    /// Monitor a capturar (X11), p. ej. 1920x1080+0+0; ver `xrandr --listmonitors`.
+    /// Monitor (1920x1080+0+0) o ventana (window:0x1234) a capturar (X11).
     #[arg(long)]
-    screen: Option<Region>,
+    screen: Option<ScreenSource>,
     /// Fuente sintética de ruido (peor caso para el encoder).
     #[arg(long)]
     noise: bool,

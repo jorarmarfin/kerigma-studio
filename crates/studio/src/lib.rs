@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use media_engine::{Config, Engine, Media, Overlays, Pattern, Scene};
+use media_engine::{Config, Engine, Media, Overlays, Pattern, Scene, ScreenSource};
 use media_output::{Output, Target, Track};
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +26,7 @@ pub struct Setup {
     pub camera: Option<String>,
     pub microphone: Option<String>,
     pub encoder: String,
-    /// Monitor a capturar, `ANCHOxALTO+X+Y`.
+    /// Monitor (`ANCHOxALTO+X+Y`) o ventana (`window:N`) a capturar.
     #[serde(default)]
     pub screen: Option<String>,
 }
@@ -144,7 +144,11 @@ impl Studio {
             "vaapi" => Encoder::Vaapi,
             other => bail!("encoder desconocido: {other}"),
         };
-        let screen = setup.screen.as_deref().map(str::parse).transpose()?;
+        let screen = setup
+            .screen
+            .as_deref()
+            .map(str::parse::<ScreenSource>)
+            .transpose()?;
         let config = Config {
             screen,
             width: 1280,

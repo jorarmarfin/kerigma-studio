@@ -1,4 +1,4 @@
-//! Cámaras, micrófonos y pantallas disponibles (Linux).
+//! Cámaras, micrófonos, pantallas y ventanas disponibles (Linux).
 
 use gst::prelude::*;
 use serde::Serialize;
@@ -14,6 +14,7 @@ pub struct Devices {
     pub cameras: Vec<Device>,
     pub microphones: Vec<Device>,
     pub screens: Vec<Device>,
+    pub windows: Vec<Device>,
 }
 
 pub fn list() -> Devices {
@@ -23,12 +24,14 @@ pub fn list() -> Devices {
             cameras: cameras(),
             microphones: Vec::new(),
             screens: screens(),
+            windows: windows(),
         };
     }
     Devices {
         cameras: cameras(),
         microphones: microphones(),
         screens: screens(),
+        windows: windows(),
     }
 }
 
@@ -79,9 +82,26 @@ fn microphones() -> Vec<Device> {
     found
 }
 
+fn wayland() -> bool {
+    std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "wayland")
+}
+
+fn windows() -> Vec<Device> {
+    if wayland() {
+        return Vec::new();
+    }
+    media_engine::list_windows()
+        .into_iter()
+        .map(|w| Device {
+            id: format!("window:{}", w.id),
+            name: w.title.chars().take(60).collect(),
+        })
+        .collect()
+}
+
 /// Monitores de X11. En Wayland no hay lista: requiere el portal (pendiente).
 fn screens() -> Vec<Device> {
-    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "wayland") {
+    if wayland() {
         return Vec::new();
     }
     std::process::Command::new("xrandr")

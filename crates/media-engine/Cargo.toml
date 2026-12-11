@@ -8,3 +8,4 @@ publish.workspace = true
 gst.workspace = true
 gst-app.workspace = true
 anyhow.workspace = true
+x11rb = { version = "0.14.0", features = ["xfixes"] }

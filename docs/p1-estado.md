@@ -1,8 +1,8 @@
 # P1 — estado (2026-12-10)
 
 ## Hecho y probado (Ubuntu, fuente de prueba, receptor local)
-Vista previa, cuatro escenas (la 4 es pantalla con la cámara en una esquina, solo
-X11; probada en un servidor X anidado, grabando desde la interfaz), confirmación antes de emitir, emisión, grabación
+Vista previa, cuatro escenas (la 4 es pantalla con la cámara en una esquina, monitor o
+ventana, solo X11; probada en un servidor X anidado, grabando desde la interfaz), confirmación antes de emitir, emisión, grabación
 simultánea, silencio por teclado con aviso, detener ambas y MKV legible. Título, nombre del invitado, texto del aviso y logo
 (PNG/JPG, elegido por diálogo, a escala, máximo 240x120).
 
