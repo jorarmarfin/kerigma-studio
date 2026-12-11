@@ -44,6 +44,7 @@ fn preview_then_record_without_restarting() {
         camera: None,
         microphone: None,
         encoder: "x264".into(),
+        screen: None,
     })
     .unwrap();
     run(&studio, 2);

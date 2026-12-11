@@ -30,12 +30,14 @@ multistream 21–23 · instalador y Windows 26–28 · demo y TikTok 29–31.
 - [x] P1: app Tauri + React con vista previa MJPEG local (ADR 0003).
 - [x] 3 escenas, confirmación antes de emitir, grabar, silenciar, medidor.
 - [x] Título, nombre del invitado, texto de aviso/cita y logo PNG/JPG.
+- [x] Escena 4: pantalla (X11, un monitor) con cámara en la esquina. Probada en
+      Xephyr; 1080p sintético a 30 fps sin descartes.
 
 ## Siguiente (orden sugerido)
 - [ ] Pruebas reales (las hace Luis, ver abajo) y corregir lo que salga.
 - [ ] Persistencia en SQLite (hoy `localStorage`, sin claves).
 - [ ] Volumen/ganancia del micrófono (F05).
-- [ ] Fuente de pantalla (`ximagesrc` en X11; portal en Wayland) y de imagen.
+- [ ] Fuente de imagen; pantalla en Wayland (portal) y Windows.
 - [ ] Composición: posición, tamaño, recorte (F04); crear/duplicar escenas (F03).
 - [ ] Diagnóstico visible: bitrate, encoder activo, espacio en disco (F11, F12).
 - [ ] Prueba de 2 h (`./scripts/test-soak.sh 120`) y confirmar la memoria.
@@ -44,6 +46,7 @@ multistream 21–23 · instalador y Windows 26–28 · demo y TikTok 29–31.
 
 ## Requiere a Luis
 - [ ] Cámara y micrófono reales desde la app.
+- [ ] Grabar la pantalla real, con cada uno de los 2 monitores.
 - [ ] Sincronía labial: grabar aplaudiendo (objetivo <150 ms).
 - [ ] YouTube **no listado** por RTMPS (nunca probado). La clave no va al chat.
 - [ ] Facebook en modo de prueba.
@@ -55,6 +58,10 @@ multistream 21–23 · instalador y Windows 26–28 · demo y TikTok 29–31.
 - Webcam Creative Live! Cam Sync 4K inestable: desconexiones USB, falla al abrir,
   a veces imagen negra; su micrófono dio silencio digital. Hipótesis sin
   confirmar: tapa/botón de silencio, cable, ahorro de energía USB.
+- `ximagesrc` no falla con una región fuera del escritorio: la app descarta al
+  abrir un monitor guardado que ya no exista.
+- Sin carpeta de Videos configurada (`user-dirs.dirs`), «Grabar» responde
+  «unknown path».
 - `qsvh264enc` aborta el proceso: excluido.
 - No hay CI (`.github/workflows` del spec) ni SBOM/avisos de licencias.
 

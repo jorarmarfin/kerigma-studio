@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use clap::{Parser, ValueEnum};
-use media_engine::{Config, Encoder, Engine, Media, Overlays, Pattern, Scene};
+use media_engine::{Config, Encoder, Engine, Media, Overlays, Pattern, Region, Scene};
 use media_output::{Output, Target, Track};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -18,7 +18,7 @@ enum EncoderArg {
 
 /// Motor headless de Kerygma Studio (P0).
 ///
-/// Comandos por stdin: 1 cámara, 2 cámara+título, 3 aviso, m silenciar, q salir.
+/// Comandos por stdin: 1 cámara, 2 cámara+título, 3 aviso, 4 pantalla, m silenciar, q salir.
 #[derive(Parser)]
 struct Args {
     #[arg(long, default_value_t = 1280)]
@@ -39,6 +39,9 @@ struct Args {
     /// Fuente PulseAudio/PipeWire o "default". Sin esto: tono sintético.
     #[arg(long)]
     mic: Option<String>,
+    /// Monitor a capturar (X11), p. ej. 1920x1080+0+0; ver `xrandr --listmonitors`.
+    #[arg(long)]
+    screen: Option<Region>,
     /// Fuente sintética de ruido (peor caso para el encoder).
     #[arg(long)]
     noise: bool,
@@ -119,6 +122,7 @@ fn main() -> Result<()> {
             Pattern::Ball
         },
         preview: false,
+        screen: args.screen,
     };
     let sinks = outputs.clone();
     let engine = Engine::new(&config, move |media, sample| {
@@ -158,7 +162,10 @@ fn main() -> Result<()> {
     let mut rotated = Instant::now();
     let mut scene = 1usize;
     let mut muted = false;
-    let scenes = [Scene::Camera, Scene::CameraTitle, Scene::Card];
+    let mut scenes = vec![Scene::Camera, Scene::CameraTitle, Scene::Card];
+    if args.screen.is_some() {
+        scenes.push(Scene::Screen);
+    }
     let mut failure = None;
 
     while !quit.load(Ordering::SeqCst) {
@@ -177,12 +184,12 @@ fn main() -> Result<()> {
                     engine.set_muted(muted)?;
                     eprintln!("micrófono {}", if muted { "silenciado" } else { "activo" });
                 }
-                n @ ("1" | "2" | "3") => {
+                n @ ("1" | "2" | "3" | "4") if n.parse::<usize>()? <= scenes.len() => {
                     scene = n.parse::<usize>()? - 1;
                     engine.set_scene(scenes[scene])?;
                     eprintln!("escena {:?}", scenes[scene]);
                 }
-                _ => eprintln!("comandos: 1 2 3 m q"),
+                _ => eprintln!("comandos: 1 2 3 4 (con --screen) m q"),
             }
         }
         if args.scene_every > 0 && rotated.elapsed().as_secs() >= args.scene_every {

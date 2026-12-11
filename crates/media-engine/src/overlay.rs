@@ -29,7 +29,13 @@ pub(crate) fn visible_texts(scene: Scene, overlays: &Overlays) -> [(&'static str
     let when = |show: bool, text: &'_ str| if show { text.trim().len() } else { 0 };
     let pick = |show: bool, text| if when(show, text) > 0 { text } else { "" };
     [
-        ("title", pick(scene != Scene::Camera, &overlays.title)),
+        (
+            "title",
+            pick(
+                matches!(scene, Scene::CameraTitle | Scene::Card),
+                &overlays.title,
+            ),
+        ),
         (
             "guest",
             pick(overlays.show_guest && scene != Scene::Card, &overlays.guest),
@@ -138,6 +144,7 @@ mod tests {
         assert_eq!(names(Scene::Camera, &all), ["guest"]);
         assert_eq!(names(Scene::CameraTitle, &all), ["title", "guest"]);
         assert_eq!(names(Scene::Card, &all), ["title", "message"]);
+        assert_eq!(names(Scene::Screen, &all), ["guest"]);
         let hidden = Overlays {
             show_guest: false,
             title: "  ".into(),

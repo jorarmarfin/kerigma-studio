@@ -26,6 +26,9 @@ pub struct Setup {
     pub camera: Option<String>,
     pub microphone: Option<String>,
     pub encoder: String,
+    /// Monitor a capturar, `ANCHOxALTO+X+Y`.
+    #[serde(default)]
+    pub screen: Option<String>,
 }
 
 /// Textos y logo, tal como llegan de la interfaz.
@@ -66,6 +69,8 @@ pub struct Snapshot {
     pub session: u64,
     pub timestamp_ms: u64,
     pub scene: u8,
+    /// Hay pantalla abierta (escena 4 disponible).
+    pub screen: bool,
     pub muted: bool,
     pub fps: f64,
     pub recording_secs: Option<u64>,
@@ -91,6 +96,7 @@ pub struct Studio {
     engine: Engine,
     outputs: Arc<RwLock<Vec<Arc<Output>>>>,
     preview: PreviewServer,
+    screen: bool,
     session: u64,
     state: Mutex<Mutable>,
 }
@@ -138,7 +144,9 @@ impl Studio {
             "vaapi" => Encoder::Vaapi,
             other => bail!("encoder desconocido: {other}"),
         };
+        let screen = setup.screen.as_deref().map(str::parse).transpose()?;
         let config = Config {
+            screen,
             width: 1280,
             height: 720,
             fps: 30,
@@ -169,6 +177,7 @@ impl Studio {
             engine,
             outputs,
             preview,
+            screen: screen.is_some(),
             session: now_ms(),
             state: Mutex::new(Mutable {
                 scene: 2,
@@ -209,12 +218,13 @@ impl Studio {
         self.engine.audio_level_db()
     }
 
-    /// 1 cámara, 2 cámara con título, 3 aviso.
+    /// 1 cámara, 2 cámara con título, 3 aviso, 4 pantalla con cámara.
     pub fn set_scene(&self, scene: u8) -> Result<()> {
         let target = match scene {
             1 => Scene::Camera,
             2 => Scene::CameraTitle,
             3 => Scene::Card,
+            4 => Scene::Screen,
             _ => bail!("escena desconocida: {scene}"),
         };
         self.engine.set_scene(target)?;
@@ -318,6 +328,7 @@ impl Studio {
             session: self.session,
             timestamp_ms: now_ms(),
             scene: state.scene,
+            screen: self.screen,
             muted: state.muted,
             fps: state.fps,
             recording_secs: state.recording_since.map(|t| t.elapsed().as_secs()),

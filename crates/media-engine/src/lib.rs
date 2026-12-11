@@ -2,6 +2,7 @@
 
 mod capture;
 mod overlay;
+mod screen;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use gst_app::{AppSink, AppSinkCallbacks, AppSrc};
 use capture::Capture;
 pub use capture::CaptureStatus;
 pub use overlay::Overlays;
+pub use screen::Region;
 
 /// Margen para que lleguen los datos de captura antes de componer o mezclar.
 const LATENCY_NS: u64 = 200_000_000;
@@ -43,6 +45,8 @@ pub struct Config {
     pub camera: Option<String>,
     /// `None`: tono sintético.
     pub microphone: Option<String>,
+    /// Región de pantalla; habilita la escena `Screen`.
+    pub screen: Option<Region>,
     /// Genera además JPEG reducidos para la vista previa.
     pub preview: bool,
     /// Patrón de `videotestsrc` cuando no hay cámara (`ball`, `snow`...).
@@ -54,6 +58,8 @@ pub enum Scene {
     Camera,
     CameraTitle,
     Card,
+    /// Pantalla completa con la cámara en una esquina.
+    Screen,
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +87,10 @@ pub struct Engine {
     pipeline: gst::Pipeline,
     video_frames: Arc<AtomicU64>,
     clock: gst::Clock,
-    captures: [Capture; 2],
+    /// Cámara, micrófono y, si se configuró, pantalla.
+    captures: Vec<Capture>,
+    size: (u32, u32),
+    has_screen: bool,
     level_db: Mutex<f64>,
     look: Mutex<(Scene, Overlays)>,
 }
@@ -149,6 +158,11 @@ impl Engine {
              appsrc name=mic_in {input} caps=\"{pcm}\" ! queue ! amix.",
             audio_bps = audio_kbps * 1000,
         );
+        let description = if config.screen.is_some() {
+            format!("{description} appsrc name=screen_in {input} caps={raw} ! queue ! comp.sink_2")
+        } else {
+            description
+        };
         // La rama de preview descarta antes que frenar la codificación.
         let description = if config.preview {
             format!(
@@ -178,15 +192,35 @@ impl Engine {
         };
         // Valores del usuario: siempre por propiedad, nunca concatenados.
         let mic_device = config.microphone.clone().filter(|d| d != "default");
-        let captures = [
+        let mut captures = vec![
             Capture::new("camara", camera, config.camera.clone(), app("camera_in")?),
             Capture::new("microfono", microphone, mic_device, app("mic_in")?),
         ];
-        // Sin cámara, a negro tras 1 s en vez de congelar la imagen.
-        element("comp")?
-            .static_pad("sink_0")
-            .context("falta pad del compositor")?
-            .set_property("max-last-buffer-repeat", 1_000_000_000u64);
+        if let Some(region) = config.screen {
+            let description = region.description(fps, &raw);
+            captures.push(Capture::new(
+                "pantalla",
+                description,
+                None,
+                app("screen_in")?,
+            ));
+        }
+        // La pantalla va al fondo; cámara y aviso, encima.
+        let comp = element("comp")?;
+        for (pad, zorder, live) in [
+            ("sink_2", 0u32, true),
+            ("sink_0", 1, true),
+            ("sink_1", 2, false),
+        ] {
+            let Some(pad) = comp.static_pad(pad) else {
+                continue;
+            };
+            pad.set_property("zorder", zorder);
+            // Sin señal, a negro tras 1 s en vez de congelar la imagen.
+            if live {
+                pad.set_property("max-last-buffer-repeat", 1_000_000_000u64);
+            }
+        }
 
         let video_frames = Arc::new(AtomicU64::new(0));
         let on_sample = Arc::new(on_sample);
@@ -218,6 +252,8 @@ impl Engine {
             video_frames,
             clock,
             captures,
+            size: (width, height),
+            has_screen: config.screen.is_some(),
             level_db: Mutex::new(SILENCE_DB),
             look: Mutex::new((Scene::CameraTitle, Overlays::default())),
         };
@@ -233,13 +269,28 @@ impl Engine {
 
     /// Cambia de escena en caliente, sin reiniciar el pipeline.
     pub fn set_scene(&self, scene: Scene) -> Result<()> {
+        if scene == Scene::Screen && !self.has_screen {
+            bail!("elige una pantalla en Fuentes y pulsa Aplicar");
+        }
         let comp = self.element("comp")?;
-        for (pad, visible) in [
-            ("sink_0", scene != Scene::Card),
-            ("sink_1", scene == Scene::Card),
-        ] {
-            let pad = comp.static_pad(pad).context("falta pad del compositor")?;
+        let pad = |name: &str| comp.static_pad(name).context("falta pad del compositor");
+        let show = |pad: &gst::Pad, visible: bool| {
             pad.set_property("alpha", if visible { 1.0f64 } else { 0.0 });
+        };
+        let camera = pad("sink_0")?;
+        // Ancho y alto 0: tamaño original de la cámara (todo el lienzo).
+        let (x, y, w, h) = if scene == Scene::Screen {
+            screen::corner(self.size.0, self.size.1)
+        } else {
+            (0, 0, 0, 0)
+        };
+        for (property, value) in [("xpos", x), ("ypos", y), ("width", w), ("height", h)] {
+            camera.set_property(property, value);
+        }
+        show(&camera, scene != Scene::Card);
+        show(&pad("sink_1")?, scene == Scene::Card);
+        if self.has_screen {
+            show(&pad("sink_2")?, scene == Scene::Screen);
         }
         let mut look = self.look.lock().unwrap();
         look.0 = scene;
@@ -313,7 +364,7 @@ impl Engine {
         self.captures.iter().map(Capture::status).collect()
     }
 
-    /// Prueba de fallos: `0` cámara, `1` micrófono.
+    /// Prueba de fallos: `0` cámara, `1` micrófono, `2` pantalla.
     pub fn simulate_capture_failure(&self, index: usize) {
         if let Some(capture) = self.captures.get(index) {
             capture.simulate_failure();

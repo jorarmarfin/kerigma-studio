@@ -16,7 +16,10 @@ Los paquetes de la sección 4.1 del SPEC, Rust estable y Docker (solo para prueb
 ./run.sh          # motor en terminal, con ventana de vista previa
 ./run.sh camara   # webcam y micrófono reales
 ```
-En la terminal: `1`, `2`, `3` (escenas), `m` (silenciar), `q` (salir), cada una con Enter.
+Grabar la pantalla (X11): en **Fuentes → Pantalla** elige un monitor, pulsa
+**Aplicar**, cambia a la escena **4** y pulsa **Grabar**.
+
+En la terminal: `1`, `2`, `3` y `4` con `--screen` (escenas), `m` (silenciar), `q` (salir), cada una con Enter.
 Solo usa receptores locales; la grabación queda en `out/`.
 
 ## Uso directo

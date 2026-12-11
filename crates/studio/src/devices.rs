@@ -1,4 +1,4 @@
-//! Cámaras y micrófonos disponibles (Linux).
+//! Cámaras, micrófonos y pantallas disponibles (Linux).
 
 use gst::prelude::*;
 use serde::Serialize;
@@ -13,6 +13,7 @@ pub struct Device {
 pub struct Devices {
     pub cameras: Vec<Device>,
     pub microphones: Vec<Device>,
+    pub screens: Vec<Device>,
 }
 
 pub fn list() -> Devices {
@@ -21,11 +22,13 @@ pub fn list() -> Devices {
         return Devices {
             cameras: cameras(),
             microphones: Vec::new(),
+            screens: screens(),
         };
     }
     Devices {
         cameras: cameras(),
         microphones: microphones(),
+        screens: screens(),
     }
 }
 
@@ -74,4 +77,55 @@ fn microphones() -> Vec<Device> {
         .collect();
     monitor.stop();
     found
+}
+
+/// Monitores de X11. En Wayland no hay lista: requiere el portal (pendiente).
+fn screens() -> Vec<Device> {
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "wayland") {
+        return Vec::new();
+    }
+    std::process::Command::new("xrandr")
+        .arg("--listmonitors")
+        .output()
+        .map(|o| parse_monitors(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// Líneas como ` 0: +*HDMI-0 1920/477x1080/268+0+0  HDMI-0`.
+fn parse_monitors(listing: &str) -> Vec<Device> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().skip(2);
+            let geometry = fields.next()?;
+            let output = fields.next()?;
+            let (size, position) = geometry.split_once('+')?;
+            let (width, height) = size.split_once('x')?;
+            let width = width.split('/').next()?;
+            let height = height.split('/').next()?;
+            Some((output, width, height, position))
+        })
+        .enumerate()
+        .map(|(i, (output, width, height, position))| Device {
+            id: format!("{width}x{height}+{position}"),
+            name: format!("Pantalla {}: {output} ({width}×{height})", i + 1),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_xrandr_monitors() {
+        let found = parse_monitors(
+            "Monitors: 2\n 0: +*HDMI-0 1920/477x1080/268+0+0  HDMI-0\n \
+             1: +HDMI-1-1 1366/410x768/230+1920+0  HDMI-1-1\n",
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].id, "1920x1080+0+0");
+        assert_eq!(found[1].id, "1366x768+1920+0");
+        assert_eq!(found[1].name, "Pantalla 2: HDMI-1-1 (1366×768)");
+    }
 }

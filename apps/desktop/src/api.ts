@@ -2,11 +2,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Device = { id: string; name: string };
-export type Devices = { cameras: Device[]; microphones: Device[] };
+export type Devices = { cameras: Device[]; microphones: Device[]; screens: Device[] };
 export type Setup = {
   camera: string | null;
   microphone: string | null;
   encoder: string;
+  screen: string | null;
 };
 export type Texts = {
   title: string;
@@ -21,6 +22,7 @@ export type Snapshot = {
   session: number;
   timestamp_ms: number;
   scene: number;
+  screen: boolean;
   muted: boolean;
   fps: number;
   recording_secs: number | null;

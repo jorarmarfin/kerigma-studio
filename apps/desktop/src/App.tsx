@@ -17,7 +17,7 @@ const DEFAULT_TARGETS: Target[] = [
 /** Preferencias sin secretos. Provisional hasta tener SQLite. */
 function loadSettings(): { setup: Setup; texts: Texts; targets: Target[] } {
   const base = {
-    setup: { camera: null, microphone: null, encoder: "x264" },
+    setup: { camera: null, microphone: null, encoder: "x264", screen: null },
     texts: { title: "Kerygma Studio", guest: "", show_guest: false, message: "", logo: null },
     targets: DEFAULT_TARGETS,
   };
@@ -45,7 +45,7 @@ export default function App() {
   const [texts, setTexts] = useState<Texts>(initial.texts);
   const [textError, setTextError] = useState("");
   const [targets, setTargets] = useState<Target[]>(initial.targets);
-  const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] });
+  const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [], screens: [] });
   const [previewUrl, setPreviewUrl] = useState("");
   const [status, setStatus] = useState<Snapshot | null>(null);
   const [level, setLevel] = useState(-90);
@@ -94,8 +94,14 @@ export default function App() {
     });
     if (!opened.current) {
       opened.current = true;
-      void api.listDevices().then(setDevices);
-      void open(initial.setup);
+      void api.listDevices().then((found) => {
+        setDevices(found);
+        // Un monitor que ya no está no debe capturar otra zona del escritorio.
+        const known = found.screens.some((s) => s.id === initial.setup.screen);
+        const next = { ...initial.setup, screen: known ? initial.setup.screen : null };
+        setSetup(next);
+        void open(next);
+      });
     }
     return () => {
       for (const unlisten of [stats, levels, closing]) void unlisten.then((f) => f());
@@ -132,7 +138,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest("input, select, textarea");
       if (typing || question || e.ctrlKey || e.altKey || e.metaKey) return;
-      if (["1", "2", "3"].includes(e.key)) void run(() => api.setScene(Number(e.key)));
+      if (["1", "2", "3", "4"].includes(e.key) && (e.key !== "4" || status?.screen)) void run(() => api.setScene(Number(e.key)));
       if (e.key.toLowerCase() === "m") void toggleMute();
     };
     window.addEventListener("keydown", onKey);
@@ -175,11 +181,12 @@ export default function App() {
     value: string | null,
     options: Devices["cameras"],
     onChange: (value: string | null) => void,
+    empty = t.testSource,
   ) => (
     <label>
       {label}
       <select value={value ?? ""} disabled={busy} onChange={(e) => onChange(e.target.value || null)}>
-        <option value="">{t.testSource}</option>
+        <option value="">{empty}</option>
         {options.map((d) => (
           <option key={d.id} value={d.id}>
             {d.name}
@@ -216,6 +223,8 @@ export default function App() {
             key={name}
             className="scene"
             aria-pressed={status?.scene === i + 1}
+            disabled={i === 3 && !status?.screen}
+            title={i === 3 && !status?.screen ? t.screenSceneHint : undefined}
             onClick={() => run(() => api.setScene(i + 1))}
           >
             <kbd>{i + 1}</kbd> {name}
@@ -318,6 +327,13 @@ export default function App() {
             {select(t.microphone, setup.microphone, devices.microphones, (microphone) =>
               setSetup({ ...setup, microphone }),
             )}
+            {select(
+              t.screen,
+              setup.screen,
+              devices.screens,
+              (screen) => setSetup({ ...setup, screen }),
+              t.noScreen,
+            )}
             <label>
               {t.encoder}
               <select
@@ -334,6 +350,7 @@ export default function App() {
               {t.applyDevices}
             </button>
           </div>
+          {setup.screen && <p className="note">{t.screenNote}</p>}
           {busy && <p className="note">{t.devicesLocked}</p>}
         </section>
         <section className="texts">
