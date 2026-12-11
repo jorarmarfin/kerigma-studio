@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use clap::{Parser, ValueEnum};
-use media_engine::{Config, Encoder, Engine, Media, Pattern, Scene};
+use media_engine::{Config, Encoder, Engine, Media, Overlays, Pattern, Scene};
 use media_output::{Output, Target, Track};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -44,6 +44,15 @@ struct Args {
     noise: bool,
     #[arg(long, default_value = "Kerygma Studio")]
     title: String,
+    /// Nombre del invitado.
+    #[arg(long, default_value = "")]
+    guest: String,
+    /// Texto central del aviso (escena 3).
+    #[arg(long, default_value = "")]
+    message: String,
+    /// Logo PNG o JPG.
+    #[arg(long)]
+    logo: Option<PathBuf>,
     /// Grabación local (.mkv).
     #[arg(long)]
     record: Option<PathBuf>,
@@ -109,7 +118,6 @@ fn main() -> Result<()> {
         } else {
             Pattern::Ball
         },
-        title: args.title,
         preview: false,
     };
     let sinks = outputs.clone();
@@ -119,6 +127,14 @@ fn main() -> Result<()> {
             Media::Audio => Track::Audio,
         };
         sinks.iter().for_each(|o| o.push(track, sample));
+    })?;
+
+    engine.set_overlays(&Overlays {
+        title: args.title,
+        show_guest: !args.guest.is_empty(),
+        guest: args.guest,
+        message: args.message,
+        logo: args.logo,
     })?;
 
     let quit = Arc::new(AtomicBool::new(false));

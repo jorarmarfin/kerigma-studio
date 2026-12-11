@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use studio::{Destination, Devices, Setup, Studio};
+use studio::{Destination, Devices, Setup, Studio, Texts};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 #[derive(Default, Clone)]
@@ -76,9 +76,9 @@ fn set_scene(app: State<'_, App>, scene: u8) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_title(app: State<'_, App>, title: String) -> Result<(), String> {
-    let title: String = title.chars().take(80).collect();
-    app.current()?.set_title(&title).map_err(text)
+async fn set_texts(app: State<'_, App>, texts: Texts) -> Result<(), String> {
+    let studio = app.current()?;
+    blocking(move || studio.set_texts(&texts).map_err(text)).await
 }
 
 #[tauri::command]
@@ -156,6 +156,7 @@ fn main() {
     let app = App::default();
     let on_exit = app.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(app.clone())
         .setup(move |tauri_app| {
             supervise(tauri_app.handle().clone(), app);
@@ -165,7 +166,7 @@ fn main() {
             list_devices,
             open_studio,
             set_scene,
-            set_title,
+            set_texts,
             set_audio,
             start_recording,
             stop_recording,

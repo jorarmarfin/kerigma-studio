@@ -2,5 +2,5 @@
   "identifier": "default",
   "description": "Permisos mínimos de la ventana principal",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-open"]
 }

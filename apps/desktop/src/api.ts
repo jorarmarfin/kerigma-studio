@@ -7,7 +7,13 @@ export type Setup = {
   camera: string | null;
   microphone: string | null;
   encoder: string;
+};
+export type Texts = {
   title: string;
+  guest: string;
+  show_guest: boolean;
+  message: string;
+  logo: string | null;
 };
 export type Destination = { name: string; server: string; key: string };
 export type OutputView = { name: string; state: string; dropped: number; reconnects: number };
@@ -29,7 +35,7 @@ export const api = {
   listDevices: () => invoke<Devices>("list_devices"),
   openStudio: (setup: Setup) => invoke<string>("open_studio", { setup }),
   setScene: (scene: number) => invoke<void>("set_scene", { scene }),
-  setTitle: (title: string) => invoke<void>("set_title", { title }),
+  setTexts: (texts: Texts) => invoke<void>("set_texts", { texts }),
   setAudio: (muted: boolean) => invoke<void>("set_audio", { muted }),
   startRecording: () => invoke<string>("start_recording"),
   stopRecording: () => invoke<void>("stop_recording"),

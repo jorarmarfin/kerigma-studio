@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type Devices, type Setup, type Snapshot } from "./api";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { api, type Devices, type Setup, type Snapshot, type Texts } from "./api";
 import { t } from "./strings";
 
 type Target = { name: string; server: string; key: string; enabled: boolean };
@@ -14,9 +15,10 @@ const DEFAULT_TARGETS: Target[] = [
 ];
 
 /** Preferencias sin secretos. Provisional hasta tener SQLite. */
-function loadSettings(): { setup: Setup; targets: Target[] } {
+function loadSettings(): { setup: Setup; texts: Texts; targets: Target[] } {
   const base = {
-    setup: { camera: null, microphone: null, encoder: "x264", title: "Kerygma Studio" },
+    setup: { camera: null, microphone: null, encoder: "x264" },
+    texts: { title: "Kerygma Studio", guest: "", show_guest: false, message: "", logo: null },
     targets: DEFAULT_TARGETS,
   };
   try {
@@ -24,6 +26,7 @@ function loadSettings(): { setup: Setup; targets: Target[] } {
     if (!saved) return base;
     return {
       setup: { ...base.setup, ...saved.setup },
+      texts: { ...base.texts, ...saved.texts },
       targets: base.targets.map((target, i) => ({ ...target, ...saved.targets?.[i], key: "" })),
     };
   } catch {
@@ -39,6 +42,8 @@ const clock = (secs: number) =>
 export default function App() {
   const [initial] = useState(loadSettings);
   const [setup, setSetup] = useState<Setup>(initial.setup);
+  const [texts, setTexts] = useState<Texts>(initial.texts);
+  const [textError, setTextError] = useState("");
   const [targets, setTargets] = useState<Target[]>(initial.targets);
   const [devices, setDevices] = useState<Devices>({ cameras: [], microphones: [] });
   const [previewUrl, setPreviewUrl] = useState("");
@@ -99,8 +104,27 @@ export default function App() {
 
   useEffect(() => {
     const safe = targets.map(({ key: _, ...rest }) => rest);
-    localStorage.setItem(SETTINGS, JSON.stringify({ setup, targets: safe }));
-  }, [setup, targets]);
+    localStorage.setItem(SETTINGS, JSON.stringify({ setup, texts, targets: safe }));
+  }, [setup, texts, targets]);
+
+  // Se aplican al abrir el estudio y con cada cambio.
+  useEffect(() => {
+    if (!previewUrl) return;
+    api.setTexts(texts).then(
+      () => setTextError(""),
+      (error) => setTextError(String(error)),
+    );
+  }, [previewUrl, texts]);
+
+  const chooseLogo = () =>
+    run(async () => {
+      const path = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: t.images, extensions: ["png", "jpg", "jpeg"] }],
+      });
+      if (path) setTexts((current) => ({ ...current, logo: path }));
+    });
 
   const toggleMute = () => run(() => api.setAudio(!status?.muted));
 
@@ -139,6 +163,7 @@ export default function App() {
 
   const warnings = [
     status?.error,
+    textError || null,
     status?.muted ? t.muted : null,
     ...(status?.captures ?? [])
       .filter((c) => !c.live)
@@ -286,7 +311,7 @@ export default function App() {
       <footer>
         <section>
           <h2>{t.sources}</h2>
-          <div className="row">
+          <div className="fields">
             {select(t.camera, setup.camera, devices.cameras, (camera) =>
               setSetup({ ...setup, camera }),
             )}
@@ -310,17 +335,51 @@ export default function App() {
             </button>
           </div>
           {busy && <p className="note">{t.devicesLocked}</p>}
+        </section>
+        <section className="texts">
+          <h2>{t.texts}</h2>
           <label>
             {t.title}
             <input
-              value={setup.title}
-              maxLength={80}
-              onChange={(e) => {
-                setSetup({ ...setup, title: e.target.value });
-                void api.setTitle(e.target.value).catch(() => {});
-              }}
+              value={texts.title}
+              maxLength={60}
+              onChange={(e) => setTexts({ ...texts, title: e.target.value })}
             />
           </label>
+          <div className="row">
+            <label>
+              {t.guest}
+              <input
+                value={texts.guest}
+                maxLength={60}
+                onChange={(e) => setTexts({ ...texts, guest: e.target.value })}
+              />
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={texts.show_guest}
+                onChange={(e) => setTexts({ ...texts, show_guest: e.target.checked })}
+              />
+              {t.showGuest}
+            </label>
+          </div>
+          <label>
+            {t.message}
+            <textarea
+              rows={2}
+              value={texts.message}
+              maxLength={280}
+              onChange={(e) => setTexts({ ...texts, message: e.target.value })}
+            />
+          </label>
+          <div className="row logo">
+            <button onClick={chooseLogo}>{t.chooseLogo}</button>
+            {texts.logo && (
+              <button onClick={() => setTexts({ ...texts, logo: null })}>{t.removeLogo}</button>
+            )}
+            <span className="note">{texts.logo?.split(/[\\/]/).pop() ?? t.noLogo}</span>
+          </div>
         </section>
         <section className="audio">
           <h2>{t.audio}</h2>

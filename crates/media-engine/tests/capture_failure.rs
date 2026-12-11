@@ -30,7 +30,6 @@ fn encoding_survives_capture_failures_and_recovers() {
         camera: None,
         microphone: None,
         pattern: Pattern::Ball,
-        title: "prueba".into(),
         preview: false,
     };
     let engine = Engine::new(&config, move |media, _| {

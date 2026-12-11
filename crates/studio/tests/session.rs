@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use studio::{Setup, Studio};
+use studio::{Setup, Studio, Texts};
 
 fn run(studio: &Studio, secs: u64) {
     let until = Instant::now() + Duration::from_secs(secs);
@@ -44,10 +44,30 @@ fn preview_then_record_without_restarting() {
         camera: None,
         microphone: None,
         encoder: "x264".into(),
-        title: "prueba".into(),
     })
     .unwrap();
     run(&studio, 2);
+
+    // Un logo ilegible se rechaza sin detener el motor; uno válido se acepta.
+    let broken = std::env::temp_dir().join(format!("kerygma-roto-{}.png", std::process::id()));
+    std::fs::write(&broken, b"no es una imagen").unwrap();
+    let mut texts = Texts {
+        title: "Misa & <Vísperas>".into(),
+        guest: "P. José".into(),
+        show_guest: true,
+        message: "«Id por todo el mundo»".into(),
+        logo: Some(broken.to_string_lossy().into_owned()),
+    };
+    assert!(studio.set_texts(&texts).is_err());
+    texts.logo = Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/logo.png").into());
+    studio.set_texts(&texts).unwrap();
+    studio.set_scene(3).unwrap();
+    run(&studio, 1);
+    texts.logo = None;
+    studio.set_texts(&texts).unwrap();
+    run(&studio, 1);
+    assert_eq!(studio.snapshot().error, None);
+    std::fs::remove_file(broken).unwrap();
 
     let stream = get(&studio.preview_url(), "", 6000);
     assert!(stream.starts_with(b"HTTP/1.1 200"));

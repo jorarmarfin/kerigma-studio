@@ -1,6 +1,7 @@
 //! Composición y codificación única (H.264 + AAC).
 
 mod capture;
+mod overlay;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,7 @@ use gst_app::{AppSink, AppSinkCallbacks, AppSrc};
 
 use capture::Capture;
 pub use capture::CaptureStatus;
+pub use overlay::Overlays;
 
 /// Margen para que lleguen los datos de captura antes de componer o mezclar.
 const LATENCY_NS: u64 = 200_000_000;
@@ -45,7 +47,6 @@ pub struct Config {
     pub preview: bool,
     /// Patrón de `videotestsrc` cuando no hay cámara (`ball`, `snow`...).
     pub pattern: Pattern,
-    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub struct Engine {
     clock: gst::Clock,
     captures: [Capture; 2],
     level_db: Mutex<f64>,
+    look: Mutex<(Scene, Overlays)>,
 }
 
 impl Engine {
@@ -130,7 +132,10 @@ impl Engine {
         let input = "is-live=true format=time max-bytes=0 max-buffers=0 max-time=500000000 leaky-type=downstream";
         let description = format!(
             "compositor name=comp background=black latency={LATENCY_NS} ! {raw} \
-               ! textoverlay name=title valignment=bottom halignment=left shaded-background=true font-desc=\"Sans 28\" \
+               ! gdkpixbufoverlay name=logo offset-x=-28 offset-y=24 \
+               ! textoverlay name=message auto-resize=false halignment=center valignment=center line-alignment=center xpad=80 font-desc=\"Sans 44px\" \
+               ! textoverlay name=guest auto-resize=false halignment=left valignment=bottom xpad=32 ypad=112 shaded-background=true font-desc=\"Sans 30px\" \
+               ! textoverlay name=title auto-resize=false halignment=left valignment=bottom xpad=32 ypad=40 shaded-background=true font-desc=\"Sans Bold 40px\" \
                ! tee name=composed ! queue \
                ! videoconvert ! video/x-raw,format=NV12 ! queue ! {encoder} \
                ! h264parse config-interval=-1 ! video/x-h264,stream-format=avc,alignment=au \
@@ -214,8 +219,8 @@ impl Engine {
             clock,
             captures,
             level_db: Mutex::new(SILENCE_DB),
+            look: Mutex::new((Scene::CameraTitle, Overlays::default())),
         };
-        engine.element("title")?.set_property("text", &config.title);
         engine.set_scene(Scene::CameraTitle)?;
         Ok(engine)
     }
@@ -236,13 +241,23 @@ impl Engine {
             let pad = comp.static_pad(pad).context("falta pad del compositor")?;
             pad.set_property("alpha", if visible { 1.0f64 } else { 0.0 });
         }
-        self.element("title")?
-            .set_property("silent", scene == Scene::Camera);
-        Ok(())
+        let mut look = self.look.lock().unwrap();
+        look.0 = scene;
+        overlay::apply_texts(&self.pipeline, scene, &look.1)
     }
 
-    pub fn set_title(&self, text: &str) -> Result<()> {
-        self.element("title")?.set_property("text", text);
+    /// Cambia textos y logo. Si el logo falla, los textos quedan aplicados y se
+    /// conserva el logo anterior.
+    pub fn set_overlays(&self, overlays: &Overlays) -> Result<()> {
+        let mut look = self.look.lock().unwrap();
+        let logo = std::mem::replace(&mut look.1, overlays.clone()).logo;
+        overlay::apply_texts(&self.pipeline, look.0, &look.1)?;
+        if logo != overlays.logo {
+            if let Err(error) = overlay::apply_logo(&self.pipeline, overlays.logo.as_deref()) {
+                look.1.logo = logo;
+                return Err(error);
+            }
+        }
         Ok(())
     }
 

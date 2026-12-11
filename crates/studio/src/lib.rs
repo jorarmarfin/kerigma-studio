@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use media_engine::{Config, Engine, Media, Pattern, Scene};
+use media_engine::{Config, Engine, Media, Overlays, Pattern, Scene};
 use media_output::{Output, Target, Track};
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +26,16 @@ pub struct Setup {
     pub camera: Option<String>,
     pub microphone: Option<String>,
     pub encoder: String,
+}
+
+/// Textos y logo, tal como llegan de la interfaz.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Texts {
     pub title: String,
+    pub guest: String,
+    pub show_guest: bool,
+    pub message: String,
+    pub logo: Option<String>,
 }
 
 /// Destino de emisión. No implementa `Debug` a propósito: la clave es secreta.
@@ -138,7 +147,6 @@ impl Studio {
             encoder,
             camera: setup.camera.clone(),
             microphone: setup.microphone.clone(),
-            title: setup.title.clone(),
             preview: true,
             pattern: Pattern::Ball,
         };
@@ -214,8 +222,15 @@ impl Studio {
         Ok(())
     }
 
-    pub fn set_title(&self, title: &str) -> Result<()> {
-        self.engine.set_title(title)
+    pub fn set_texts(&self, texts: &Texts) -> Result<()> {
+        let limit = |text: &str, max: usize| text.chars().take(max).collect::<String>();
+        self.engine.set_overlays(&Overlays {
+            title: limit(&texts.title, 60),
+            guest: limit(&texts.guest, 60),
+            show_guest: texts.show_guest,
+            message: limit(&texts.message, 280),
+            logo: texts.logo.as_ref().map(PathBuf::from),
+        })
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
